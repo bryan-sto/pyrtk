@@ -30,6 +30,7 @@ def _filter_grep(raw: str) -> str:
 
     by_file: dict[str, list[str]] = defaultdict(list)
     unmatched: list[str] = []
+    has_strong_file_match = False
 
     for line in raw.splitlines():
         m = _GREP_LINE_RE.match(line)
@@ -40,15 +41,18 @@ def _filter_grep(raw: str) -> str:
             if lineno is None and not ("." in filename or "/" in filename or "\\" in filename):
                 unmatched.append(line)
                 continue
+            if lineno is not None or "/" in filename or "\\" in filename:
+                has_strong_file_match = True
             by_file[filename].append(content.strip()[:_PREVIEW_LEN])
         else:
             unmatched.append(line)
 
     # Single-file mode (no filename prefix)
-    if not by_file and unmatched:
-        total = len(unmatched)
+    if not by_file or (unmatched and not has_strong_file_match):
+        all_lines = [line for line in raw.splitlines() if line]
+        total = len(all_lines)
         result = [f"{total} match(es)"]
-        for line in unmatched[:5]:
+        for line in all_lines[:5]:
             result.append(f"  {line}")
         if total > 5:
             result.append(f"  ... +{total - 5} more")

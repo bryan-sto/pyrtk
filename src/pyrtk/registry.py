@@ -240,21 +240,53 @@ class ProcessRegistry:
         # Clean up in-memory handle if it is done
         self._live_handles.pop(handle_id, None)
 
+    @staticmethod
+    def _terminate_process_tree(parent: psutil.Process) -> bool:
+        """Terminate a process and its recursive descendants, force-killing survivors."""
+        try:
+            children = parent.children(recursive=True)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            children = []
+
+        for child in children:
+            try:
+                child.terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+
+        try:
+            parent.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return False
+
+        targets = [*children, parent]
+        _, alive = psutil.wait_procs(targets, timeout=2)
+        for p in alive:
+            try:
+                p.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        return True
+
     def terminate(self, handle_id: str) -> bool:
         """Terminate a running process and its children by handle_id."""
         entry = self.get(handle_id)
+
+        if entry.live_handle is not None:
+            rc = entry.live_handle.poll()
+            if rc is not None:
+                if entry.exit_code is None:
+                    self.update_status(handle_id, time.time(), rc)
+                return False
+        elif entry.exit_code is not None:
+            return False
+
         killed = False
 
-        if entry.live_handle is not None and entry.live_handle.poll() is None:
+        if entry.live_handle is not None:
             try:
                 parent = psutil.Process(entry.pid)
-                for child in parent.children(recursive=True):
-                    child.terminate()
-                parent.terminate()
-                gone, alive = psutil.wait_procs([parent], timeout=2)
-                for p in alive:
-                    p.kill()
-                killed = True
+                killed = self._terminate_process_tree(parent)
             except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
                 try:
                     entry.live_handle.terminate()
@@ -267,17 +299,12 @@ class ProcessRegistry:
                 parent = psutil.Process(entry.pid)
                 # Verify PID was not recycled (started_at delta < 3.0s)
                 if abs(parent.create_time() - entry.started_at) < 3.0:
-                    for child in parent.children(recursive=True):
-                        child.terminate()
-                    parent.terminate()
-                    gone, alive = psutil.wait_procs([parent], timeout=2)
-                    for p in alive:
-                        p.kill()
-                    killed = True
+                    killed = self._terminate_process_tree(parent)
             except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
                 pass
 
-        self.update_status(handle_id, time.time(), -9)
+        if killed:
+            self.update_status(handle_id, time.time(), -9)
         return killed
 
     def log_command(

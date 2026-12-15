@@ -1603,3 +1603,247 @@ def test_rtk_discover_and_retrieve_memcore_fallback(tmp_path, monkeypatch):
         assert retrieved == {"restored": [1, 2, 3]}
     finally:
         registry.db_path = old_db
+
+
+def test_dispatch_err_and_test_strip_wrapper_prefix(monkeypatch):
+    from src.pyrtk.core.dispatcher import dispatch_command
+
+    executed_cmds: list[list[str]] = []
+
+    def mock_execute(cmd, cwd="."):
+        executed_cmds.append(list(cmd))
+        return ("", "", 0)
+
+    monkeypatch.setattr("src.pyrtk.core.dispatcher.execute_command", mock_execute)
+
+    res_err = dispatch_command(["err", "cargo", "build"])
+    assert res_err.exit_code == 0
+    assert executed_cmds[0] == ["cargo", "build"]
+
+    res_test = dispatch_command(["test", "go", "test", "./..."])
+    assert res_test.exit_code == 0
+    assert executed_cmds[1] == ["go", "test", "./..."]
+
+    res_err_empty = dispatch_command(["err"])
+    assert res_err_empty.exit_code == 1
+    assert "Usage:" in res_err_empty.filtered
+
+    res_test_empty = dispatch_command(["test"])
+    assert res_test_empty.exit_code == 1
+    assert "Usage:" in res_test_empty.filtered
+    assert len(executed_cmds) == 2
+
+
+def test_git_filter_simple_surfaces_nonzero_conflicts(monkeypatch):
+    from src.pyrtk.cmds.git import _filter_simple
+    from src.pyrtk.core.dispatcher import dispatch_command
+
+    conflict_raw = (
+        "Auto-merging a.py\n"
+        "CONFLICT (content): Merge conflict in a.py\n"
+        "Automatic merge failed; fix conflicts and then commit the result."
+    )
+    out = _filter_simple(conflict_raw, "pull", exit_code=1)
+    assert "CONFLICT" in out
+    assert out != "ok"
+
+    assert _filter_simple("", "commit", exit_code=1) == "git commit failed (exit 1)"
+
+    monkeypatch.setattr(
+        "src.pyrtk.core.dispatcher.execute_command",
+        lambda cmd, cwd=".": (conflict_raw, "", 1),
+    )
+    res = dispatch_command(["git", "pull"])
+    assert res.exit_code == 1
+    assert "CONFLICT" in res.filtered
+    assert res.filtered != "ok"
+
+
+def test_terminate_preserves_exit_code_and_handles_child_errors(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    import psutil
+
+    from src.pyrtk.registry import ProcessRegistry
+
+    reg = ProcessRegistry(db_dir=tmp_path)
+    try:
+        # 1. Exited process preserves exit_code=0 and terminate returns False
+        proc = subprocess.Popen([sys.executable, "-c", "print('done')"], stdout=subprocess.PIPE)
+        proc.wait()
+        hid_done = reg.register(proc, ["done"], "out.log", "err.log")
+        reg.update_status(hid_done, 100.0, 0)
+        assert reg.terminate(hid_done) is False
+        assert reg.get(hid_done).exit_code == 0
+
+        # 2. AccessDenied on fallback PID leaves exit_code=None and returns False
+        with reg._transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO background_processes (handle_id, pid, cmd, stdout_log, stderr_log, started_at)
+                VALUES ('denied-1', 777777, '["sleep"]', 'out.log', 'err.log', 100.0)
+                """
+            )
+        monkeypatch.setattr(psutil, "Process", lambda pid: (_ for _ in ()).throw(psutil.AccessDenied(pid)))
+        assert reg.terminate("denied-1") is False
+        assert reg.get("denied-1").exit_code is None
+
+        # 3. Child NoSuchProcess does not abort sibling/parent termination and surviving child is killed
+        killed_targets: list[str] = []
+        terminated_targets: list[str] = []
+        wait_calls: list[list] = []
+
+        class FakeChild:
+            def __init__(self, name: str, raise_nosuch: bool = False):
+                self.name = name
+                self.raise_nosuch = raise_nosuch
+
+            def terminate(self):
+                if self.raise_nosuch:
+                    raise psutil.NoSuchProcess(1)
+                terminated_targets.append(self.name)
+
+            def kill(self):
+                killed_targets.append(self.name)
+
+        c1 = FakeChild("c1", raise_nosuch=True)
+        c2 = FakeChild("c2", raise_nosuch=False)
+
+        class FakeParent:
+            def create_time(self):
+                return 100.0
+
+            def children(self, recursive=True):
+                return [c1, c2]
+
+            def terminate(self):
+                terminated_targets.append("parent")
+
+            def kill(self):
+                killed_targets.append("parent")
+
+        with reg._transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO background_processes (handle_id, pid, cmd, stdout_log, stderr_log, started_at)
+                VALUES ('tree-1', 888888, '["sleep"]', 'out.log', 'err.log', 100.0)
+                """
+            )
+        monkeypatch.setattr(psutil, "Process", lambda pid: FakeParent())
+
+        def fake_wait_procs(procs, timeout=2):
+            wait_calls.append(list(procs))
+            return ([], [c2])
+
+        monkeypatch.setattr(psutil, "wait_procs", fake_wait_procs)
+
+        assert reg.terminate("tree-1") is True
+        assert "c2" in terminated_targets
+        assert "parent" in terminated_targets
+        assert len(wait_calls) == 1 and c2 in wait_calls[0]
+        assert "c2" in killed_targets
+        assert reg.get("tree-1").exit_code == -9
+    finally:
+        reg.close()
+
+
+def test_check_background_access_denied_stays_alive(tmp_path, monkeypatch):
+    import json
+    import time
+
+    import psutil
+
+    import src.pyrtk.registry as reg_mod
+    from src.pyrtk import mcp_server
+    from src.pyrtk.registry import ProcessRegistry
+
+    reg = ProcessRegistry(db_dir=tmp_path)
+    old_instance = reg_mod._registry_instance
+    reg_mod._registry_instance = reg
+    try:
+        with reg._transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO background_processes (handle_id, pid, cmd, stdout_log, stderr_log, started_at)
+                VALUES ('bg-denied', 999111, '["srv"]', ?, ?, ?)
+                """,
+                (str(tmp_path / "out.log"), str(tmp_path / "err.log"), time.time()),
+            )
+        monkeypatch.setattr(psutil, "Process", lambda pid: (_ for _ in ()).throw(psutil.AccessDenied(pid)))
+        res = json.loads(mcp_server.rtk_check_background("bg-denied"))
+        assert res["alive"] is True
+        assert res["exit_code"] is None
+        assert reg.get("bg-denied").exit_code is None
+    finally:
+        reg_mod._registry_instance = old_instance
+        reg.close()
+
+
+def test_dispatch_ruff_strips_space_separated_output_format(monkeypatch):
+    from src.pyrtk.core.dispatcher import dispatch_command
+
+    executed_cmds: list[list[str]] = []
+
+    def mock_execute(cmd, cwd="."):
+        executed_cmds.append(list(cmd))
+        return ("[]", "", 0)
+
+    monkeypatch.setattr("src.pyrtk.core.dispatcher.execute_command", mock_execute)
+
+    res1 = dispatch_command(["ruff", "check", "--output-format", "text", "src/"])
+    assert res1.exit_code == 0
+    assert executed_cmds[0] == ["ruff", "check", "--output-format", "json", "src/"]
+
+    res2 = dispatch_command(["ruff", "check", "--output-format=concise", "src/"])
+    assert res2.exit_code == 0
+    assert executed_cmds[1] == ["ruff", "check", "--output-format", "json", "src/"]
+
+
+def test_cli_does_not_steal_v_flag(monkeypatch):
+    from typer.testing import CliRunner
+
+    from src.pyrtk import cmds
+    from src.pyrtk.cli import app
+
+    captured: list[tuple[list[str], bool]] = []
+    monkeypatch.setattr(cmds.grep_cmd, "run", lambda args, verbose=False: captured.append((list(args), verbose)))
+
+    runner = CliRunner()
+    res1 = runner.invoke(app, ["grep", "-v", "TODO", "src/app.py"])
+    assert res1.exit_code == 0
+    assert captured[0] == (["-v", "TODO", "src/app.py"], False)
+
+    res2 = runner.invoke(app, ["grep", "--rtk-verbose", "TODO", "src/app.py"])
+    assert res2.exit_code == 0
+    assert captured[1] == (["TODO", "src/app.py"], True)
+
+
+def test_filter_grep_single_file_with_colon_dot_keeps_all_matches():
+    from src.pyrtk.cmds.grep_cmd import _filter_grep
+
+    raw = "x = 1\nself.x: int = 2\nx = 3"
+    out = _filter_grep(raw)
+    assert "3 match(es)" in out
+    assert "x = 1" in out
+    assert "self.x: int = 2" in out
+    assert "x = 3" in out
+
+
+def test_filter_test_runtime_syntax_error_keeps_traceback():
+    from src.pyrtk.cmds.test_cmd import _filter_test_output
+
+    dots = "\n".join(["." * 10 for _ in range(25)])
+    raw = (
+        f"{dots}\n"
+        "=== FAILURES ===\n"
+        "___ test_parse ___\n"
+        "    ast.parse('bad')\n"
+        "SyntaxError: invalid syntax\n"
+        "=== short test summary ===\n"
+        "1 failed in 0.4s\n"
+    )
+    out = _filter_test_output(raw, 1)
+    assert "FAILURES" in out
+    assert "SyntaxError: invalid syntax" in out
+    assert "1 failed" in out

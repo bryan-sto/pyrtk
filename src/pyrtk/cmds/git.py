@@ -124,9 +124,12 @@ def _filter_diff(raw: str, args: list[str]) -> str:
     return "\n".join(lines[:15])
 
 
-def _filter_simple(raw: str, sub: str) -> str:
-    if any(w in raw.lower() for w in ("error", "rejected", "denied", "fatal")):
-        return raw[:300]
+def _filter_simple(raw: str, sub: str, exit_code: int = 0) -> str:
+    if exit_code != 0 or any(
+        w in raw.lower() for w in ("error", "rejected", "denied", "fatal", "conflict", "failed")
+    ):
+        stripped = raw.strip()
+        return stripped[:500] if stripped else f"git {sub} failed (exit {exit_code})"
     if sub == "push":
         branch = re.search(r'(HEAD -> |origin/)([^\s]+)', raw)
         return f"ok {branch.group(2) if branch else 'done'}"

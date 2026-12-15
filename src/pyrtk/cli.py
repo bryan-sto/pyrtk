@@ -19,25 +19,25 @@ _CTX = {"ignore_unknown_options": True, "allow_extra_args": True}
 # -- Existing commands ---------------------------------------------------------
 
 @app.command(context_settings=_CTX)
-def git(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def git(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy git - compact status, log, diff, push output."""
     cmds.git.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def pytest(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def pytest(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy pytest - failures only."""
     cmds.pytest_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def ls(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def ls(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Compress directory listing into tree structure."""
     cmds.ls_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def docker(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def docker(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy docker ps/logs with dedup and compact table."""
     cmds.docker_cmd.run(ctx.args, verbose)
 
@@ -45,31 +45,31 @@ def docker(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> Non
 # -- Extended commands ---------------------------------------------------------
 
 @app.command(context_settings=_CTX)
-def ruff(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def ruff(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy ruff - violations grouped by rule code via JSON output."""
     cmds.ruff_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def grep(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def grep(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy grep/rg - group matches by file with counts."""
     cmds.grep_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def find(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def find(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy find - collapse results to directory summary."""
     cmds.find_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def pip(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def pip(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy pip/uv pip list - compact package table."""
     cmds.pip_cmd.run(ctx.args, verbose)
 
 
 @app.command(context_settings=_CTX)
-def read(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def read(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Read a source file with language-aware compression.
 
     Levels: none | minimal (default) | aggressive
@@ -79,7 +79,7 @@ def read(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
 
 
 @app.command(context_settings=_CTX)
-def err(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def err(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Run any command - return stderr and error-pattern lines only.
 
     Example: pyrtk err cargo build
@@ -88,7 +88,7 @@ def err(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
 
 
 @app.command(context_settings=_CTX)
-def test(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def test(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Run any test command - failures only. Works with pytest, Jest, Go test, RSpec.
 
     Example: pyrtk test go test ./...
@@ -97,7 +97,7 @@ def test(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
 
 
 @app.command(context_settings=_CTX)
-def cargo(ctx: typer.Context, verbose: bool = typer.Option(False, "-v")) -> None:
+def cargo(ctx: typer.Context, verbose: bool = typer.Option(False, "--rtk-verbose")) -> None:
     """Proxy cargo - compact test, clippy, build output.
 
     Example: pyrtk cargo test

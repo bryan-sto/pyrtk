@@ -80,6 +80,10 @@ def _validate_cwd(cwd: str) -> str | None:
 def rtk_run_command(command: str, cwd: str = ".", background: bool = False) -> str:
     """Run a shell command with automatic token compression and MemCore logging.
 
+    Use for noisy/high-output commands (pytest, cargo, ruff, git diff/log/show,
+    docker, pip/uv list, grep/rg, find, builds, installers) or background servers
+    (background=True). Prefer native shell for trivial 1-line commands or shell pipelines.
+
     Supports: git, pytest, cargo, ruff, grep/rg, find, pip/uv, docker, ls,
               read (source file), err (generic errors-only), test (generic failures-only).
     Falls back to raw output for any unrecognised command.
@@ -348,8 +352,10 @@ def rtk_check_background(handle_id: str, tail_lines: int = 20) -> str:
             p = psutil.Process(entry.pid)
             if abs(p.create_time() - entry.started_at) < 3.0:
                 alive = p.is_running() and p.status() != psutil.STATUS_ZOMBIE
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+        except psutil.NoSuchProcess:
+            alive = False
+        except psutil.AccessDenied:
+            alive = True
 
         if not alive and exit_code is None:
             import time

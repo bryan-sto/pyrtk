@@ -81,7 +81,20 @@ def dispatch_command(args: list[str], cwd: str = ".") -> CommandResult:
         sub = cmd_args[0] if cmd_args else "check"
         if sub == "check" or (sub not in ("format", "version", "help", "rule") and not sub.startswith("-")):
             is_ruff_check = True
-            clean_args = [a for a in cmd_args if a != "check" and not a.startswith("--output-format")]
+            clean_args: list[str] = []
+            skip_next = False
+            for a in cmd_args:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if a == "check" and not clean_args:
+                    continue
+                if a == "--output-format":
+                    skip_next = True
+                    continue
+                if a.startswith("--output-format="):
+                    continue
+                clean_args.append(a)
             exec_cmd = ["ruff", "check", "--output-format", "json"] + clean_args
     elif main_cmd in ("pip", "uv"):
         sub = cmd_args[0] if cmd_args else ""
@@ -111,6 +124,15 @@ def dispatch_command(args: list[str], cwd: str = ".") -> CommandResult:
     elif main_cmd in ("grep", "rg"):
         tool = "rg" if shutil.which("rg") else "grep"
         exec_cmd = [tool] + cmd_args
+    elif main_cmd in ("err", "test"):
+        if not cmd_args:
+            return CommandResult(
+                raw="",
+                filtered=f"Usage: pyrtk {main_cmd} <command> [args...]",
+                exit_code=1,
+                exec_ms=0,
+            )
+        exec_cmd = list(cmd_args)
 
     # Execute
     t0 = time.time()
@@ -280,7 +302,7 @@ def dispatch_command(args: list[str], cwd: str = ".") -> CommandResult:
             elif sub == "log":
                 filtered = _filter_log(raw)
             elif sub in ("add", "commit", "push", "pull"):
-                filtered = _filter_simple(raw, sub)
+                filtered = _filter_simple(raw, sub, code)
             elif sub == "diff":
                 filtered = _filter_diff(raw, git_rest)
             else:

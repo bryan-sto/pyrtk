@@ -58,12 +58,6 @@ def _filter_test_output(raw: str, exit_code: int) -> str:
     """Extract failure block + summary from any test runner output."""
     lines = raw.splitlines()
 
-    # Detect collection errors before anything else
-    if _COLLECTION_ERROR_RE.search(raw):
-        # Return the relevant section - don't say "all passed"
-        relevant = [item for item in lines if item.strip() and not item.strip().startswith("=")]
-        return "\n".join(relevant[:20]) or f"Collection error (exit {exit_code})"
-
     # Extract summary lines
     summary_matches = list(_SUMMARY_RE.finditer(raw))
     summary_line = summary_matches[-1].group(0).strip() if summary_matches else ""
@@ -84,6 +78,9 @@ def _filter_test_output(raw: str, exit_code: int) -> str:
             break
 
     if not failures:
+        if _COLLECTION_ERROR_RE.search(raw):
+            relevant = [item for item in lines if item.strip() and not item.strip().startswith("=")]
+            return "\n".join(relevant[:20]) or f"Collection error (exit {exit_code})"
         if exit_code == 0:
             return summary_line or "all tests passed"
         # Non-zero exit but no structured failures - tail of output
